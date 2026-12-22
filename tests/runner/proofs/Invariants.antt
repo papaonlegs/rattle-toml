@@ -1,0 +1,7 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.runner.crate.given as given
+
+-- put_value spends one unit of fuel per level.
+abbrev pub put_value-size {𝓁} : given.put_value-size-type {𝓁}
+put_value-size out doc id fuel = fuel
