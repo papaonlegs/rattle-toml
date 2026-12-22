@@ -1,0 +1,64 @@
+//! A table: keys in the order they were defined, each with the id of its value.
+//!
+//! The only way to add a key is `insert`, which refuses a key that is already
+//! there. So no table that this crate builds can hold the same key twice, and a
+//! document that repeats a key can't be read as one where the second silently
+//! replaced the first.
+
+use std::string::String;
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct Table {
+    entries: Vec<(String, usize)>,
+    ghost distinct: { specs.Distinct entries },
+}
+
+impl Table {
+    pub fn new() -> Table
+        ensures { result.entries ≡ [] }
+    {
+        Table { entries: Vec::new() }
+    }
+
+    /// The id of the value under `key`, if there is one.
+    pub fn find(&self, key: &str) -> Option<usize>
+        ensures { result ≡ specs.lookup key.now self.now.entries }
+    {
+        let mut found: Option<usize> = None;
+        'find: for entry in self.entries.iter() {
+            if entry.0.as_str() == key {
+                found = Some(entry.1);
+            }
+        }
+        found
+    }
+
+    /// Adds `key` with `id`, unless the key is already there. Returns whether it
+    /// was added. A key that `find` would find is never added a second time, and
+    /// nothing else adds keys, so no table holds the same key twice.
+    pub fn insert(&mut self, key: String, id: usize) -> bool
+        ensures added {
+            result ≡ true
+            → (specs.lookup key self.old.entries ≡ None) × (self.new.entries ≡ self.old.entries ++ [ (key, id) ])
+        }
+        ensures refused { result ≡ false → (specs.lookup key self.old.entries ≢ None) × (self.new ≡ self.old) }
+    {
+        match self.find(key.as_str()) {
+            Some(_) => false,
+            None => {
+                self.entries.push((key, id));
+                true
+            }
+        }
+    }
+
+    /// The keys and ids, in the order they were added.
+    pub fn entries(&self) -> &[(String, usize)] {
+        self.entries.as_slice()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}

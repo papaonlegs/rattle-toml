@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Prints what `parse` makes of each file named on the command line, for the
+# drivers in tests/ (toml_test.py and differential.py).
+rattle_binary(
+    name = "runner",
+    deps = [
+        "//:rattle_toml",
+        "@rattle//library/std",
+    ],
+)

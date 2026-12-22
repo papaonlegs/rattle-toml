@@ -1,0 +1,29 @@
+//! TOML 1.0 for Rattle: a parser that gives a value tree, and typed getters on it.
+//!
+//! ```rattle
+//! let doc = rattle_toml::parse(b"[server]\nport = 8080\n")?;
+//! let port = doc.get_path(&["server", "port"]).and_then(|id| doc.as_integer(id)); // Some(8080)
+//! ```
+//!
+//! The tree is stored flat: a `Document` is a vector of nodes, and an array or a
+//! table holds the ids of its children. Node 0 is the root table. Nothing in the
+//! tree points at anything else, so the types are not recursive and dropping a
+//! document is a plain loop.
+//!
+//! Every function in this crate is total and never panics, which the compiler
+//! proves. What a function computes is checked by tests (the toml-test suite and
+//! a differential test against Python's `tomllib`), except for the facts that the
+//! contracts below state.
+
+#![targets("x86_64-linux")]
+#![total]
+#![never_panics]
+
+mod bytes;
+mod parse;
+mod table;
+mod value;
+
+pub use parse::{MAX_DEPTH, parse};
+pub use table::Table;
+pub use value::{Date, Datetime, Document, Error, ErrorKind, Offset, Time, Value};

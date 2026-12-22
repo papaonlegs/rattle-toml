@@ -1,0 +1,73 @@
+//! The typed getters on a document with one value of every kind.
+#![dialect(Rust)]
+
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+use rattle_toml::{ErrorKind, Offset, parse};
+
+const DOC: &[u8] = b"title = \"T\"
+n = -42
+x = 1.5
+on = true
+when = 1979-05-27T07:32:00.5-08:00
+day = 1979-05-27
+list = [1, \"two\", [3]]
+
+[server]
+port = 8080
+hosts = [\"a\", \"b\"]
+
+[[peers]]
+name = \"p1\"
+
+[[peers]]
+name = \"p2\"
+";
+
+fn main() -> io::Result<ExitCode> {
+    let mut fails = 0u32;
+    let mut out = String::new();
+    let mut check = |name: &str, ok: bool| {
+        if !ok {
+            out.push_str("FAIL ");
+            out.push_str(name);
+            out.push('\n');
+            fails += 1;
+        }
+    };
+    let doc = parse(DOC).ok().expect("the document parses");
+    let root = doc.root();
+    check("str", doc.get(root, "title").and_then(|i| doc.as_str(i)) == Some("T"));
+    check("int", doc.get(root, "n").and_then(|i| doc.as_integer(i)) == Some(-42));
+    check("float", doc.get(root, "x").and_then(|i| doc.as_float(i)) == Some(1.5));
+    check("bool", doc.get(root, "on").and_then(|i| doc.as_bool(i)) == Some(true));
+    let when = doc.get(root, "when").and_then(|i| doc.as_datetime(i)).expect("datetime");
+    check("date", when.date.map(|d| (d.year, d.month, d.day)) == Some((1979, 5, 27)));
+    check("time", when.time.map(|t| (t.hour, t.minute, t.second, t.nanosecond)) == Some((7, 32, 0, 500_000_000)));
+    check("offset", matches!(when.offset, Some(Offset::Minutes(-480))));
+    let day = doc.get(root, "day").and_then(|i| doc.as_datetime(i)).expect("date");
+    check("local date", day.time.is_none() && day.offset.is_none());
+    let list = doc.get(root, "list").and_then(|i| doc.array(i)).expect("array");
+    check("array len", list.len() == 3);
+    check("array item", doc.as_str(list[1]) == Some("two"));
+    check("nested array", doc.array(list[2]).map(|a| a.len()) == Some(1));
+    check("path", doc.get_path(&["server", "port"]).and_then(|i| doc.as_integer(i)) == Some(8080));
+    check("wrong type", doc.get_path(&["server", "port"]).and_then(|i| doc.as_str(i)).is_none());
+    check("missing", doc.get_path(&["server", "nope"]).is_none());
+    check("through a value", doc.get_path(&["title", "x"]).is_none());
+    let peers = doc.get(root, "peers").and_then(|i| doc.array(i)).expect("peers");
+    check("array of tables", peers.len() == 2);
+    check("second peer", doc.get(peers[1], "name").and_then(|i| doc.as_str(i)) == Some("p2"));
+    let table = doc.table(root).expect("root table");
+    check("root keys in order", table.entries().iter().map(|e| e.0.as_str()).collect::<Vec<_>>()
+        == vec!["title", "n", "x", "on", "when", "day", "list", "server", "peers"]);
+    let err = parse(b"a = 1\nb = \n").err().expect("an error");
+    check("error kind", err.kind == ErrorKind::InvalidValue);
+    check("error line", err.line == 2 && err.column == 5 && err.offset == 10);
+    let dup = parse(b"a = 1\na = 2\n").err().expect("duplicate");
+    check("duplicate", dup.kind == ErrorKind::DuplicateKey && dup.line == 2);
+    out.push_str(if fails == 0 { "PASS\n" } else { "FAILED\n" });
+    io::stdout().write_all(out.as_bytes())?;
+    Ok(if fails == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}

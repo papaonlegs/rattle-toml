@@ -1,0 +1,184 @@
+from RattleGenerated.Prelude use ThisTarget, ⊤
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
+from native.List use length
+from RattleOwnership.References use MutValue
+from Rattle.rattle_toml.types use parse-Parser as Parser
+use Rattle.rattle_toml.crate.given {𝓁} as given
+from Rattle.rattle_toml.specs use last
+from std.Option use none
+from std.Path use ◌≡◌
+
+-- Loops that carry `fuel` end because the fuel falls on every turn. Loops over
+-- an index end because the index rises towards a bound.
+
+abbrev pub bytes-first_bad_byte : given.bytes-first_bad_byte-given
+bytes-first_bad_byte = record {
+  utf8 = λ now. ⊤;
+  utf8-measure = λ now. now.fuel;
+}
+
+abbrev pub bytes-locate : given.bytes-locate-given
+bytes-locate = record {
+  locate = λ now. (1 ≤ now.line) × (1 ≤ now.column);
+  locate-measure = λ now. now.offset - now.i;
+}
+
+-- What the entries left would find, after what the ones before found, is what
+-- all of them find.
+abbrev pub table-impl-Table-find : given.table-impl-Table-find-given
+table-impl-Table-find = record {
+  find = λ now. last now.key.now now.found now.find-iterator ≡ last now.key.now none now.self.now.entries;
+}
+
+abbrev pub parse-copy_bytes : given.parse-copy_bytes-given
+parse-copy_bytes = record {
+  copy = λ now. ⊤;
+  copy-measure = λ now. now.end - now.i;
+}
+
+abbrev pub parse-parse_document : given.parse-parse_document-given
+parse-parse_document = record {
+  statements = λ now. ⊤;
+  statements-measure = λ now. now.fuel;
+}
+
+abbrev pub parse-impl-Parser-a-starts_with : given.parse-impl-Parser-a-starts_with-given
+parse-impl-Parser-a-starts_with = record {
+  lit = λ now. ⊤;
+  lit-measure = λ now. length now.lit - now.i;
+}
+
+abbrev pub parse-impl-Parser-a-skip_ws : given.parse-impl-Parser-a-skip_ws-given
+parse-impl-Parser-a-skip_ws = record {
+  ws = λ now. ⊤;
+  ws-measure = λ now. now.fuel;
+}
+
+abbrev pub parse-impl-Parser-a-skip_comment : given.parse-impl-Parser-a-skip_comment-given
+parse-impl-Parser-a-skip_comment = record {
+  comment = λ now. ⊤;
+  comment-measure = λ now. now.fuel;
+}
+
+abbrev pub parse-impl-Parser-a-skip_array_ws : given.parse-impl-Parser-a-skip_array_ws-given
+parse-impl-Parser-a-skip_array_ws = record {
+  array_ws = λ now. ⊤;
+  array_ws-measure = λ now. now.fuel;
+}
+
+abbrev pub parse-impl-Parser-a-freeze_from : given.parse-impl-Parser-a-freeze_from-given
+parse-impl-Parser-a-freeze_from = record {
+  freeze = λ now. ⊤;
+  freeze-measure = λ now. now.n - now.i;
+}
+
+abbrev pub parse-impl-Parser-a-key : given.parse-impl-Parser-a-key-given
+parse-impl-Parser-a-key = record {
+  dots = λ now. ⊤;
+  dots-measure = λ now. now.fuel;
+}
+
+abbrev pub parse-impl-Parser-a-key_part_bytes : given.parse-impl-Parser-a-key_part_bytes-given
+parse-impl-Parser-a-key_part_bytes = record {
+  bare = λ now. ⊤;
+  bare-measure = λ now. now.fuel;
+}
+
+abbrev pub parse-impl-Parser-a-key_value : given.parse-impl-Parser-a-key_value-given
+parse-impl-Parser-a-key_value = record {
+  parents = λ now. ⊤;
+  parents-measure = λ now. now.parents - now.i;
+}
+
+abbrev pub parse-impl-Parser-a-table_header : given.parse-impl-Parser-a-table_header-given
+parse-impl-Parser-a-table_header = record {
+  parents = λ now. ⊤;
+  parents-measure = λ now. now.parents - now.i;
+}
+
+abbrev pub parse-impl-Parser-a-array_table : given.parse-impl-Parser-a-array_table-given
+parse-impl-Parser-a-array_table = record {
+  parents = λ now. ⊤;
+  parents-measure = λ now. now.parents - now.i;
+}
+
+abbrev pub parse-impl-Parser-a-array : given.parse-impl-Parser-a-array-given
+parse-impl-Parser-a-array = record {
+  items = λ now. ⊤;
+  items-measure = λ now. now.fuel;
+}
+
+abbrev pub parse-impl-Parser-a-inline_table : given.parse-impl-Parser-a-inline_table-given
+parse-impl-Parser-a-inline_table = record {
+  pairs = λ now. ⊤;
+  pairs-measure = λ now. now.fuel;
+  parents = λ now. ⊤;
+  parents-measure = λ now. now.parents - now.i;
+}
+
+abbrev pub parse-impl-Parser-a-basic_string : given.parse-impl-Parser-a-basic_string-given
+parse-impl-Parser-a-basic_string = record {
+  chars = λ now. ⊤;
+  chars-measure = λ now. now.fuel;
+}
+
+abbrev pub parse-impl-Parser-a-literal_string : given.parse-impl-Parser-a-literal_string-given
+parse-impl-Parser-a-literal_string = record {
+  chars = λ now. ⊤;
+  chars-measure = λ now. now.fuel;
+}
+
+abbrev pub parse-impl-Parser-a-multiline_literal_string : given.parse-impl-Parser-a-multiline_literal_string-given
+parse-impl-Parser-a-multiline_literal_string = record {
+  chars = λ now. ⊤;
+  chars-measure = λ now. now.fuel;
+}
+
+abbrev pub parse-impl-Parser-a-escape : given.parse-impl-Parser-a-escape-given
+parse-impl-Parser-a-escape = record {
+  trim = λ now. ⊤;
+  trim-measure = λ now. now.fuel;
+  hex = λ now. ⊤;
+  hex-measure = λ now. now.digits - now.k;
+}
+
+abbrev pub parse-impl-Parser-a-digits_at : given.parse-impl-Parser-a-digits_at-given
+parse-impl-Parser-a-digits_at = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. now.count - now.k;
+}
+
+abbrev pub parse-impl-Parser-a-time_at : given.parse-impl-Parser-a-time_at-given
+parse-impl-Parser-a-time_at = record {
+  fraction = λ now. ⊤;
+  fraction-measure = λ now. now.fuel;
+}
+
+abbrev pub parse-impl-Parser-a-digit_run : given.parse-impl-Parser-a-digit_run-given
+parse-impl-Parser-a-digit_run = record {
+  run = λ now. ⊤;
+  run-measure = λ now. now.fuel;
+}
+
+abbrev pub parse-impl-Parser-a-magnitude : given.parse-impl-Parser-a-magnitude-given
+parse-impl-Parser-a-magnitude = record {
+  magnitude = λ now. ⊤;
+  magnitude-measure = λ now. now.end - now.i;
+}
+
+abbrev pub parse-impl-Parser-a-number : given.parse-impl-Parser-a-number-given
+parse-impl-Parser-a-number = record {
+  float = λ now. ⊤;
+  float-measure = λ now. now.q - now.i;
+}
+
+-- Arrays and inline tables recurse through `value`, and each level lowers the depth.
+abbrev pub parse-impl-Parser-a-value-size : MutValue Parser → ℕ → ℕ
+parse-impl-Parser-a-value-size _ depth = 2 * depth
+
+abbrev pub parse-impl-Parser-a-array-size : MutValue Parser → ℕ → ℕ
+parse-impl-Parser-a-array-size _ depth = 2 * depth + 1
+
+abbrev pub parse-impl-Parser-a-inline_table-size : MutValue Parser → ℕ → ℕ
+parse-impl-Parser-a-inline_table-size _ depth = 2 * depth + 1

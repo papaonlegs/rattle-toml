@@ -1,0 +1,29 @@
+-- What a table's lookup means. Read this file to know what `Table` promises.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Cmp use text_eq
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+from RattleGenerated.Prelude use ⊤
+from std.Option use Option, none, some
+
+-- The id of the last entry whose key is `key`, or `found` if no entry's is.
+-- `text_eq` is the library's equality of byte strings: `text_eq-eq` in
+-- Rattle.core.specs.Lemmas.Text.Pattern shows it is true exactly when they are equal.
+abbrev pub last : List ℕ → Option ℕ → List (List ℕ × ℕ) → Option ℕ
+last _ found [] = found
+last key found (entry ∷ rest) = last key (cond (text_eq entry.0 key) (some entry.1) found) rest
+
+-- The id under `key`, or none if no entry has that key.
+abbrev pub lookup : List ℕ → List (List ℕ × ℕ) → Option ℕ
+lookup key entries = last key none entries
+
+-- No entry's key is found among `seen` and the entries before it.
+abbrev pub DistinctAfter : List (List ℕ × ℕ) → List (List ℕ × ℕ) → Type 0
+DistinctAfter _ [] = ⊤
+DistinctAfter seen (entry ∷ rest) = (lookup entry.0 seen ≡ none) × DistinctAfter (seen ++ [ entry ]) rest
+
+-- No two entries have the same key. Every `Table` keeps this.
+abbrev pub Distinct : List (List ℕ × ℕ) → Type 0
+Distinct entries = DistinctAfter [] entries

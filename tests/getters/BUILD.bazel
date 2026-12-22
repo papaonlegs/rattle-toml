@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Checks the typed getters on one document. Exits non-zero on a failure.
+rattle_binary(
+    name = "getters",
+    deps = [
+        "//:rattle_toml",
+        "@rattle//library/std",
+    ],
+)

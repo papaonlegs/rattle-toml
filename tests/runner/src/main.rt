@@ -1,0 +1,247 @@
+//! Reads each TOML file named on the command line and prints what `parse` made
+//! of it, for the toml-test and differential drivers in `tests/`.
+//!
+//! For each file it prints `=== PATH`, then either `OK` and the document in
+//! toml-test's tagged JSON on one line, or `ERR KIND OFFSET LINE COLUMN MESSAGE`.
+//! Floats are printed as their IEEE bits (`{"type":"float","bits":"..."}`) so
+//! that the driver compares them exactly.
+#![dialect(Rust)]
+
+use std::env;
+use std::fs;
+use std::io::{self, Write};
+use std::process::ExitCode;
+use std::string::String;
+use std::vec::Vec;
+
+use rattle_toml::{Datetime, Document, ErrorKind, Offset, Value, parse};
+
+fn put(out: &mut Vec<u8>, s: &str) {
+    out.extend_from_slice(s.as_bytes());
+}
+
+fn put_u64(out: &mut Vec<u8>, v: u64) {
+    let mut m = v;
+    let mut digits: Vec<u8> = Vec::new();
+    if m == 0 {
+        digits.push(b'0');
+    }
+    while m > 0 {
+        digits.push(b'0' + (m % 10) as u8);
+        m /= 10;
+    }
+    let mut i = digits.len();
+    while i > 0 {
+        i -= 1;
+        out.push(digits[i]);
+    }
+}
+
+fn put_i64(out: &mut Vec<u8>, v: i64) {
+    if v < 0 {
+        out.push(b'-');
+        put_u64(out, (v as u64).wrapping_neg());
+    } else {
+        put_u64(out, v as u64);
+    }
+}
+
+fn put_padded(out: &mut Vec<u8>, v: u64, width: usize) {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut m = v;
+    while m > 0 {
+        digits.push(b'0' + (m % 10) as u8);
+        m /= 10;
+    }
+    while digits.len() < width {
+        digits.push(b'0');
+    }
+    let mut i = digits.len();
+    while i > 0 {
+        i -= 1;
+        out.push(digits[i]);
+    }
+}
+
+const HEX: &[u8] = b"0123456789abcdef";
+
+fn put_json_string(out: &mut Vec<u8>, s: &[u8]) {
+    out.push(b'"');
+    for &b in s {
+        if b == b'"' {
+            put(out, "\\\"");
+        } else if b == b'\\' {
+            put(out, "\\\\");
+        } else if b < 0x20 || b == 0x7f {
+            put(out, "\\u00");
+            out.push(HEX[(b >> 4) as usize]);
+            out.push(HEX[(b & 15) as usize]);
+        } else {
+            out.push(b);
+        }
+    }
+    out.push(b'"');
+}
+
+fn put_datetime(out: &mut Vec<u8>, dt: &Datetime) {
+    let kind = match (dt.date.is_some(), dt.time.is_some(), dt.offset.is_some()) {
+        (true, true, true) => "datetime",
+        (true, true, false) => "datetime-local",
+        (true, false, _) => "date-local",
+        _ => "time-local",
+    };
+    put(out, "{\"type\":\"");
+    put(out, kind);
+    put(out, "\",\"value\":\"");
+    if let Some(d) = dt.date {
+        put_padded(out, d.year as u64, 4);
+        out.push(b'-');
+        put_padded(out, d.month as u64, 2);
+        out.push(b'-');
+        put_padded(out, d.day as u64, 2);
+        if dt.time.is_some() {
+            out.push(b'T');
+        }
+    }
+    if let Some(t) = dt.time {
+        put_padded(out, t.hour as u64, 2);
+        out.push(b':');
+        put_padded(out, t.minute as u64, 2);
+        out.push(b':');
+        put_padded(out, t.second as u64, 2);
+        if t.nanosecond != 0 {
+            out.push(b'.');
+            put_padded(out, t.nanosecond as u64, 9);
+        }
+    }
+    match dt.offset {
+        Some(Offset::Z) => out.push(b'Z'),
+        Some(Offset::Minutes(m)) => {
+            out.push(if m < 0 { b'-' } else { b'+' });
+            let a = (m as i32).abs() as u64;
+            put_padded(out, a / 60, 2);
+            out.push(b':');
+            put_padded(out, a % 60, 2);
+        }
+        None => {}
+    }
+    put(out, "\"}");
+}
+
+fn put_value(out: &mut Vec<u8>, doc: &Document, id: usize) {
+    match doc.value(id) {
+        None => put(out, "null"),
+        Some(Value::String(s)) => {
+            put(out, "{\"type\":\"string\",\"value\":");
+            put_json_string(out, s.as_bytes());
+            put(out, "}");
+        }
+        Some(Value::Integer(n)) => {
+            put(out, "{\"type\":\"integer\",\"value\":\"");
+            put_i64(out, *n);
+            put(out, "\"}");
+        }
+        Some(Value::Float(x)) => {
+            put(out, "{\"type\":\"float\",\"bits\":\"");
+            put_u64(out, x.to_bits());
+            put(out, "\"}");
+        }
+        Some(Value::Boolean(b)) => {
+            put(out, "{\"type\":\"bool\",\"value\":\"");
+            put(out, if *b { "true" } else { "false" });
+            put(out, "\"}");
+        }
+        Some(Value::Datetime(dt)) => put_datetime(out, dt),
+        Some(Value::Array(items)) => {
+            out.push(b'[');
+            let mut first = true;
+            for item in items.iter() {
+                if !first {
+                    out.push(b',');
+                }
+                first = false;
+                put_value(out, doc, *item);
+            }
+            out.push(b']');
+        }
+        Some(Value::Table(table)) => {
+            out.push(b'{');
+            let mut first = true;
+            for (key, child) in table.entries().iter() {
+                if !first {
+                    out.push(b',');
+                }
+                first = false;
+                put_json_string(out, key.as_bytes());
+                out.push(b':');
+                put_value(out, doc, *child);
+            }
+            out.push(b'}');
+        }
+    }
+}
+
+fn kind_name(kind: ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::InvalidUtf8 => "InvalidUtf8",
+        ErrorKind::ControlCharacter => "ControlCharacter",
+        ErrorKind::InvalidStatement => "InvalidStatement",
+        ErrorKind::ExpectedNewline => "ExpectedNewline",
+        ErrorKind::ExpectedEquals => "ExpectedEquals",
+        ErrorKind::InvalidKey => "InvalidKey",
+        ErrorKind::ExpectedTableEnd => "ExpectedTableEnd",
+        ErrorKind::ExpectedArrayTableEnd => "ExpectedArrayTableEnd",
+        ErrorKind::UnterminatedString => "UnterminatedString",
+        ErrorKind::InvalidEscape => "InvalidEscape",
+        ErrorKind::InvalidUnicodeEscape => "InvalidUnicodeEscape",
+        ErrorKind::InvalidValue => "InvalidValue",
+        ErrorKind::IntegerOverflow => "IntegerOverflow",
+        ErrorKind::InvalidDatetime => "InvalidDatetime",
+        ErrorKind::UnclosedArray => "UnclosedArray",
+        ErrorKind::UnclosedInlineTable => "UnclosedInlineTable",
+        ErrorKind::DuplicateKey => "DuplicateKey",
+        ErrorKind::DuplicateTable => "DuplicateTable",
+        ErrorKind::RedefinedTable => "RedefinedTable",
+        ErrorKind::ImmutableValue => "ImmutableValue",
+        ErrorKind::NotATable => "NotATable",
+        ErrorKind::TooDeep => "TooDeep",
+        ErrorKind::Internal => "Internal",
+    }
+}
+
+fn main() -> io::Result<ExitCode> {
+    let args: Vec<String> = env::args().collect();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 1;
+    while i < args.len() {
+        let path = args[i].as_str();
+        put(&mut out, "=== ");
+        put(&mut out, path);
+        out.push(b'\n');
+        let text = fs::read(path)?;
+        match parse(text.as_slice()) {
+            Ok(doc) => {
+                put(&mut out, "OK ");
+                put_value(&mut out, &doc, doc.root());
+            }
+            Err(e) => {
+                put(&mut out, "ERR ");
+                put(&mut out, kind_name(e.kind));
+                out.push(b' ');
+                put_u64(&mut out, e.offset as u64);
+                out.push(b' ');
+                put_u64(&mut out, e.line as u64);
+                out.push(b' ');
+                put_u64(&mut out, e.column as u64);
+                out.push(b' ');
+                put_u64(&mut out, text.len() as u64);
+                out.push(b' ');
+                put(&mut out, e.kind.message());
+            }
+        }
+        out.push(b'\n');
+        i += 1;
+    }
+    io::stdout().write_all(out.as_slice())?;
+    Ok(ExitCode::SUCCESS)
+}

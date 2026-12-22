@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "rattle_toml",
+    deps = [
+        "@coilson//coilson",
+        "@rattle//library/std",
+    ],
+    visibility = ["//visibility:public"],
+)

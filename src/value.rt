@@ -1,0 +1,258 @@
+//! The value tree, its getters, and the error type.
+
+use std::string::String;
+use std::vec::Vec;
+
+use crate::table::Table;
+
+/// A calendar date. `parse` only makes real dates: the month is 1 to 12 and the
+/// day exists in that month.
+#[derive(Copy, Clone)]
+pub struct Date {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+}
+
+/// A time of day. Seconds are 0 to 59 (TOML 1.0 has no leap second here).
+/// Digits past the ninth of a fraction are dropped, not rounded.
+#[derive(Copy, Clone)]
+pub struct Time {
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+    pub nanosecond: u32,
+}
+
+/// `Z`, or a signed offset in minutes from UTC (`-00:00` is `Minutes(0)`).
+#[derive(Copy, Clone)]
+pub enum Offset {
+    Z,
+    Minutes(i16),
+}
+
+/// The four kinds of TOML date-time:
+/// offset date-time (date, time, offset), local date-time (date, time),
+/// local date (date) and local time (time).
+#[derive(Copy, Clone)]
+pub struct Datetime {
+    pub date: Option<Date>,
+    pub time: Option<Time>,
+    pub offset: Option<Offset>,
+}
+
+/// One node of the tree. Arrays and tables hold the ids of their children.
+#[derive(Drop)]
+pub enum Value {
+    String(String),
+    Integer(i64),
+    Float(f64),
+    Boolean(bool),
+    Datetime(Datetime),
+    Array(Vec<usize>),
+    Table(Table),
+}
+
+/// What went wrong.
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// The text is not UTF-8.
+    InvalidUtf8,
+    /// A control character where none may be, such as in a string or a comment.
+    ControlCharacter,
+    /// A line that is not a key/value pair, a table header, a comment or blank.
+    InvalidStatement,
+    /// Something follows a statement on the same line.
+    ExpectedNewline,
+    /// A key is not followed by `=`.
+    ExpectedEquals,
+    /// A key is missing or starts with a character that can't start one.
+    InvalidKey,
+    /// A `[table]` header is not closed by `]`.
+    ExpectedTableEnd,
+    /// An `[[array]]` header is not closed by `]]`.
+    ExpectedArrayTableEnd,
+    UnterminatedString,
+    /// A backslash that doesn't start one of TOML's escapes.
+    InvalidEscape,
+    /// `\u` or `\U` with too few hex digits, or one that is no Unicode scalar value.
+    InvalidUnicodeEscape,
+    /// No value starts here.
+    InvalidValue,
+    /// An integer outside the signed 64-bit range.
+    IntegerOverflow,
+    /// A date or time that matches the syntax but doesn't exist, such as Feb 30.
+    InvalidDatetime,
+    /// An array without its `]`, or items without a comma between them.
+    UnclosedArray,
+    /// An inline table without its `}`, or pairs without a comma between them.
+    UnclosedInlineTable,
+    /// A key that is already defined in its table.
+    DuplicateKey,
+    /// A table header for a table that is already defined.
+    DuplicateTable,
+    /// A dotted key that reaches into a table defined by a header.
+    RedefinedTable,
+    /// A change to an inline table or an array after it was written.
+    ImmutableValue,
+    /// A key that needs a table where there is a value of another kind.
+    NotATable,
+    /// Arrays and inline tables nested deeper than `MAX_DEPTH`.
+    TooDeep,
+    /// A bound that should never be met was met. Please report it.
+    Internal,
+}
+
+impl ErrorKind {
+    pub fn message(self) -> &'static str {
+        match self {
+            ErrorKind::InvalidUtf8 => "invalid UTF-8",
+            ErrorKind::ControlCharacter => "control character not allowed here",
+            ErrorKind::InvalidStatement => "invalid statement",
+            ErrorKind::ExpectedNewline => "expected a newline or the end of the document after a statement",
+            ErrorKind::ExpectedEquals => "expected '=' after a key",
+            ErrorKind::InvalidKey => "invalid key",
+            ErrorKind::ExpectedTableEnd => "expected ']' at the end of a table header",
+            ErrorKind::ExpectedArrayTableEnd => "expected ']]' at the end of an array-of-tables header",
+            ErrorKind::UnterminatedString => "unterminated string",
+            ErrorKind::InvalidEscape => "invalid escape in a string",
+            ErrorKind::InvalidUnicodeEscape => "invalid unicode escape",
+            ErrorKind::InvalidValue => "invalid value",
+            ErrorKind::IntegerOverflow => "integer out of the 64-bit range",
+            ErrorKind::InvalidDatetime => "invalid date or time",
+            ErrorKind::UnclosedArray => "unclosed array",
+            ErrorKind::UnclosedInlineTable => "unclosed inline table",
+            ErrorKind::DuplicateKey => "duplicate key",
+            ErrorKind::DuplicateTable => "table defined twice",
+            ErrorKind::RedefinedTable => "dotted key redefines a table",
+            ErrorKind::ImmutableValue => "cannot change an inline table or array",
+            ErrorKind::NotATable => "key is not a table",
+            ErrorKind::TooDeep => "arrays and inline tables nested too deeply",
+            ErrorKind::Internal => "internal limit reached",
+        }
+    }
+}
+
+/// Where and why parsing failed. `offset` is a byte offset into the text and is
+/// at most its length. `line` and `column` count from 1; the column counts
+/// characters, not bytes.
+#[derive(Copy, Clone)]
+pub struct Error {
+    pub kind: ErrorKind,
+    pub offset: usize,
+    pub line: usize,
+    pub column: usize,
+}
+
+#[derive(Drop)]
+pub struct Node {
+    pub value: Value,
+    /// Defined by a `[header]`, by `[[header]]`, or by dotted keys in an earlier
+    /// section. Such a table can't be defined again.
+    pub explicit: bool,
+    /// Part of an inline table or an array value, which can't be changed later.
+    pub frozen: bool,
+    /// An array made by `[[header]]`, which later headers may extend.
+    pub of_tables: bool,
+}
+
+/// A parsed document. Node 0 is the root table.
+#[derive(Drop)]
+pub struct Document {
+    pub(crate) nodes: Vec<Node>,
+}
+
+impl Document {
+    /// The id of the root table.
+    pub fn root(&self) -> usize {
+        0
+    }
+
+    /// The number of nodes in the tree.
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// The value with this id.
+    pub fn value(&self, id: usize) -> Option<&Value> {
+        match self.nodes.get(id) {
+            Some(node) => Some(&node.value),
+            None => None,
+        }
+    }
+
+    /// The table with this id, or `None` if it is something else.
+    pub fn table(&self, id: usize) -> Option<&Table> {
+        match self.value(id) {
+            Some(Value::Table(table)) => Some(table),
+            _ => None,
+        }
+    }
+
+    /// The ids of the array's items, or `None` if it is something else.
+    pub fn array(&self, id: usize) -> Option<&[usize]> {
+        match self.value(id) {
+            Some(Value::Array(items)) => Some(items.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// The id of `key` in the table `id`.
+    pub fn get(&self, id: usize, key: &str) -> Option<usize> {
+        match self.table(id) {
+            Some(table) => table.find(key),
+            None => None,
+        }
+    }
+
+    /// Follows `path` from the root, one table key at a time.
+    pub fn get_path(&self, path: &[&str]) -> Option<usize> {
+        let mut id: usize = 0;
+        'path: for key in path.iter() {
+            match self.get(id, *key) {
+                Some(next) => {
+                    id = next;
+                }
+                None => {
+                    return None;
+                }
+            }
+        }
+        Some(id)
+    }
+
+    pub fn as_str(&self, id: usize) -> Option<&str> {
+        match self.value(id) {
+            Some(Value::String(s)) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn as_integer(&self, id: usize) -> Option<i64> {
+        match self.value(id) {
+            Some(Value::Integer(n)) => Some(*n),
+            _ => None,
+        }
+    }
+
+    pub fn as_float(&self, id: usize) -> Option<f64> {
+        match self.value(id) {
+            Some(Value::Float(x)) => Some(*x),
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(&self, id: usize) -> Option<bool> {
+        match self.value(id) {
+            Some(Value::Boolean(b)) => Some(*b),
+            _ => None,
+        }
+    }
+
+    pub fn as_datetime(&self, id: usize) -> Option<Datetime> {
+        match self.value(id) {
+            Some(Value::Datetime(d)) => Some(*d),
+            _ => None,
+        }
+    }
+}

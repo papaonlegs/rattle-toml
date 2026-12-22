@@ -1,0 +1,17 @@
+-- Adding a key that is not there keeps a table's keys distinct.
+
+from RattleGenerated.Prelude use ThisTarget
+mod TableLaws {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.rattle_toml.specs use DistinctAfter, lookup
+from std.List use List, [], ◌++◌, ◌∷◌, append-nil, append_assoc
+from std.Option use none
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub distinct-snoc : (seen entries : List (List ℕ × ℕ)) (new : List ℕ × ℕ)
+    → DistinctAfter seen entries
+    → lookup new.0 (seen ++ entries) ≡ none
+    → DistinctAfter seen (entries ++ [ new ])
+distinct-snoc seen [] new _ fresh = (ap (lookup new.0) (sym (append-nil seen)) ∙ fresh , tt)
+distinct-snoc seen (entry ∷ rest) new known fresh =
+    (known.0 , distinct-snoc (seen ++ [ entry ]) rest new known.1 (ap (lookup new.0) (append_assoc seen [ entry ] rest) ∙ fresh))
