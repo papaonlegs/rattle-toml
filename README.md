@@ -155,7 +155,7 @@ disagreements.
 The registry is <https://rattle.onle.gs>. In your `MODULE.bazel`:
 
 ```starlark
-bazel_dep(name = "rattle_toml", version = "0.1.0")
+bazel_dep(name = "rattle_toml", version = "0.1.1")
 ```
 
 with `.bazelrc`:
@@ -168,11 +168,11 @@ common --registry=https://bcr.bazel.build
 Until the registry lists it, pin the release instead:
 
 ```starlark
-bazel_dep(name = "rattle_toml", version = "0.1.0")
+bazel_dep(name = "rattle_toml", version = "0.1.1")
 archive_override(
     module_name = "rattle_toml",
-    urls = ["https://github.com/papaonlegs/rattle-toml/releases/download/v0.1.0/rattle-toml-0.1.0.tar.gz"],
-    strip_prefix = "rattle-toml-0.1.0",
+    urls = ["https://github.com/papaonlegs/rattle-toml/releases/download/v0.1.1/rattle-toml-0.1.1.tar.gz"],
+    strip_prefix = "rattle-toml-0.1.1",
     integrity = "<see the release notes>",
 )
 ```
@@ -189,8 +189,21 @@ python3 tests/toml_test.py bazel-bin/tests/runner/runner
 python3 tests/differential.py bazel-bin/tests/runner/runner 20000 1
 ```
 
-`tests/runner` is a Rust-dialect binary that prints what `parse` made of each
-file. The test harnesses are in the Rust dialect, and the library is not.
+`tests/runner` prints what `parse` made of each file, for the two Python
+drivers. Since 0.1.1 both harnesses are plain Rattle, like the library. The
+checks in `tests/getters` and the printing in `tests/runner` are `#[total]`, so
+the build proves they can't panic or hang on any document. The runner's walk
+of the tree carries a fuel of one more than the node count, which is the size
+in `tests/runner/proofs/Invariants.antt`. Only each `main`, which does the IO,
+is `#[unconfined] #[partial]`. Where the old `getters` called `.expect(..)` and
+aborted, it now reports that expectation as a failed case and carries on.
+
+Planted bugs the tests catch (each exits 1, then reverted):
+- accepting a duplicate key (both the parser's pre-check and `add_child`'s
+  refusal disabled): `getters` fails `duplicate`, and toml-test invalid drops
+  to 496/509;
+- the sign of a numeric UTC offset flipped: `getters` fails `offset`, and
+  toml-test valid drops to 202/208.
 
 ## Other Rattle TOML parsers
 

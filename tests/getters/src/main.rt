@@ -1,10 +1,18 @@
 //! The typed getters on a document with one value of every kind.
-#![dialect(Rust)]
+//!
+//! Plain Rattle, not the Rust dialect. The checks are `#[total]` functions that
+//! write a report, so the build proves they can't panic or hang. Where the
+//! Rust-dialect version called `.expect(..)` (and aborted), this one reports
+//! that expectation as a failed case under the same name and goes on. Only
+//! `main`, which prints, is `#[unconfined] #[partial]`.
+#![targets("x86_64-linux")]
 
 use std::io::{self, Write};
 use std::process::ExitCode;
+use std::string::String;
+use std::vec::Vec;
 
-use rattle_toml::{ErrorKind, Offset, parse};
+use rattle_toml::{Document, ErrorKind, Offset, parse};
 
 const DOC: &[u8] = b"title = \"T\"
 n = -42
@@ -25,49 +33,196 @@ name = \"p1\"
 name = \"p2\"
 ";
 
-fn main() -> io::Result<ExitCode> {
-    let mut fails = 0u32;
-    let mut out = String::new();
-    let mut check = |name: &str, ok: bool| {
-        if !ok {
-            out.push_str("FAIL ");
-            out.push_str(name);
-            out.push('\n');
-            fails += 1;
-        }
-    };
-    let doc = parse(DOC).ok().expect("the document parses");
+/// Failures are listed by name; a pass prints nothing.
+#[derive(Drop)]
+struct Report {
+    out: String,
+    fails: u32,
+}
+
+#[total]
+fn check(r: &mut Report, name: &str, ok: bool) {
+    if !ok {
+        r.out.push_str("FAIL ");
+        r.out.push_str(name);
+        r.out.push('\n');
+        r.fails = r.fails.saturating_add(1);
+    }
+}
+
+#[total]
+fn str_at(doc: &Document, id: Option<usize>) -> Option<&str> {
+    match id {
+        Some(i) => doc.as_str(i),
+        None => None,
+    }
+}
+
+#[total]
+fn int_at(doc: &Document, id: Option<usize>) -> Option<i64> {
+    match id {
+        Some(i) => doc.as_integer(i),
+        None => None,
+    }
+}
+
+#[total]
+fn scalars(r: &mut Report, doc: &Document) {
     let root = doc.root();
-    check("str", doc.get(root, "title").and_then(|i| doc.as_str(i)) == Some("T"));
-    check("int", doc.get(root, "n").and_then(|i| doc.as_integer(i)) == Some(-42));
-    check("float", doc.get(root, "x").and_then(|i| doc.as_float(i)) == Some(1.5));
-    check("bool", doc.get(root, "on").and_then(|i| doc.as_bool(i)) == Some(true));
-    let when = doc.get(root, "when").and_then(|i| doc.as_datetime(i)).expect("datetime");
-    check("date", when.date.map(|d| (d.year, d.month, d.day)) == Some((1979, 5, 27)));
-    check("time", when.time.map(|t| (t.hour, t.minute, t.second, t.nanosecond)) == Some((7, 32, 0, 500_000_000)));
-    check("offset", matches!(when.offset, Some(Offset::Minutes(-480))));
-    let day = doc.get(root, "day").and_then(|i| doc.as_datetime(i)).expect("date");
-    check("local date", day.time.is_none() && day.offset.is_none());
-    let list = doc.get(root, "list").and_then(|i| doc.array(i)).expect("array");
-    check("array len", list.len() == 3);
-    check("array item", doc.as_str(list[1]) == Some("two"));
-    check("nested array", doc.array(list[2]).map(|a| a.len()) == Some(1));
-    check("path", doc.get_path(&["server", "port"]).and_then(|i| doc.as_integer(i)) == Some(8080));
-    check("wrong type", doc.get_path(&["server", "port"]).and_then(|i| doc.as_str(i)).is_none());
-    check("missing", doc.get_path(&["server", "nope"]).is_none());
-    check("through a value", doc.get_path(&["title", "x"]).is_none());
-    let peers = doc.get(root, "peers").and_then(|i| doc.array(i)).expect("peers");
-    check("array of tables", peers.len() == 2);
-    check("second peer", doc.get(peers[1], "name").and_then(|i| doc.as_str(i)) == Some("p2"));
-    let table = doc.table(root).expect("root table");
-    check("root keys in order", table.entries().iter().map(|e| e.0.as_str()).collect::<Vec<_>>()
-        == vec!["title", "n", "x", "on", "when", "day", "list", "server", "peers"]);
-    let err = parse(b"a = 1\nb = \n").err().expect("an error");
-    check("error kind", err.kind == ErrorKind::InvalidValue);
-    check("error line", err.line == 2 && err.column == 5 && err.offset == 10);
-    let dup = parse(b"a = 1\na = 2\n").err().expect("duplicate");
-    check("duplicate", dup.kind == ErrorKind::DuplicateKey && dup.line == 2);
-    out.push_str(if fails == 0 { "PASS\n" } else { "FAILED\n" });
-    io::stdout().write_all(out.as_bytes())?;
-    Ok(if fails == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+    check(r, "str", str_at(doc, doc.get(root, "title")) == Some("T"));
+    check(r, "int", int_at(doc, doc.get(root, "n")) == Some(-42));
+    // Compared by bits: 1.5 is exact, so this is the same test as `== 1.5`.
+    let x = match doc.get(root, "x") {
+        Some(i) => doc.as_float(i),
+        None => None,
+    };
+    let bits = match x {
+        Some(f) => Some(f.to_bits()),
+        None => None,
+    };
+    check(r, "float", bits == Some(1.5f64.to_bits()));
+    let on = match doc.get(root, "on") {
+        Some(i) => doc.as_bool(i),
+        None => None,
+    };
+    check(r, "bool", on == Some(true));
+}
+
+#[total]
+fn datetimes(r: &mut Report, doc: &Document) {
+    let root = doc.root();
+    match doc.get(root, "when") {
+        Some(i) => match doc.as_datetime(i) {
+            Some(when) => {
+                let date = match when.date {
+                    Some(d) => Some((d.year, d.month, d.day)),
+                    None => None,
+                };
+                check(r, "date", date == Some((1979, 5, 27)));
+                let time = match when.time {
+                    Some(t) => Some((t.hour, t.minute, t.second, t.nanosecond)),
+                    None => None,
+                };
+                check(r, "time", time == Some((7, 32, 0, 500_000_000)));
+                let offset = match when.offset {
+                    Some(Offset::Minutes(m)) => m == -480,
+                    _ => false,
+                };
+                check(r, "offset", offset);
+            }
+            None => check(r, "datetime", false),
+        },
+        None => check(r, "datetime", false),
+    }
+    match doc.get(root, "day") {
+        Some(i) => match doc.as_datetime(i) {
+            Some(day) => check(r, "local date", day.time.is_none() && day.offset.is_none()),
+            None => check(r, "date", false),
+        },
+        None => check(r, "date", false),
+    }
+}
+
+#[total]
+fn arrays(r: &mut Report, doc: &Document) {
+    let root = doc.root();
+    match doc.get(root, "list") {
+        Some(i) => match doc.array(i) {
+            Some(list) => {
+                check(r, "array len", list.len() == 3);
+                check(r, "array item", str_at(doc, list.get(1).copied()) == Some("two"));
+                let nested = match list.get(2) {
+                    Some(j) => match doc.array(*j) {
+                        Some(a) => Some(a.len()),
+                        None => None,
+                    },
+                    None => None,
+                };
+                check(r, "nested array", nested == Some(1));
+            }
+            None => check(r, "array", false),
+        },
+        None => check(r, "array", false),
+    }
+}
+
+#[total]
+fn paths(r: &mut Report, doc: &Document) {
+    let port: [&str; 2] = ["server", "port"];
+    let nope: [&str; 2] = ["server", "nope"];
+    let through: [&str; 2] = ["title", "x"];
+    check(r, "path", int_at(doc, doc.get_path(&port)) == Some(8080));
+    check(r, "wrong type", str_at(doc, doc.get_path(&port)).is_none());
+    check(r, "missing", doc.get_path(&nope).is_none());
+    check(r, "through a value", doc.get_path(&through).is_none());
+}
+
+#[total]
+fn tables(r: &mut Report, doc: &Document) {
+    let root = doc.root();
+    match doc.get(root, "peers") {
+        Some(i) => match doc.array(i) {
+            Some(peers) => {
+                check(r, "array of tables", peers.len() == 2);
+                let name = match peers.get(1) {
+                    Some(p) => str_at(doc, doc.get(*p, "name")),
+                    None => None,
+                };
+                check(r, "second peer", name == Some("p2"));
+            }
+            None => check(r, "peers", false),
+        },
+        None => check(r, "peers", false),
+    }
+    match doc.table(root) {
+        Some(table) => {
+            let want: [&str; 9] = ["title", "n", "x", "on", "when", "day", "list", "server", "peers"];
+            let entries = table.entries();
+            let in_order = entries.len() == want.len()
+                && entries.iter().zip(want.iter()).all(|(e, w)| e.0.as_str() == *w);
+            check(r, "root keys in order", in_order);
+        }
+        None => check(r, "root table", false),
+    }
+}
+
+#[total]
+fn errors(r: &mut Report) {
+    match parse(b"a = 1\nb = \n") {
+        Err(err) => {
+            check(r, "error kind", err.kind == ErrorKind::InvalidValue);
+            check(r, "error line", err.line == 2 && err.column == 5 && err.offset == 10);
+        }
+        Ok(_) => check(r, "an error", false),
+    }
+    match parse(b"a = 1\na = 2\n") {
+        Err(dup) => check(r, "duplicate", dup.kind == ErrorKind::DuplicateKey && dup.line == 2),
+        Ok(_) => check(r, "duplicate", false),
+    }
+}
+
+#[total]
+fn report() -> Report {
+    let mut r = Report { out: String::new(), fails: 0 };
+    match parse(DOC) {
+        Ok(doc) => {
+            scalars(&mut r, &doc);
+            datetimes(&mut r, &doc);
+            arrays(&mut r, &doc);
+            paths(&mut r, &doc);
+            tables(&mut r, &doc);
+        }
+        Err(_) => check(&mut r, "the document parses", false),
+    }
+    errors(&mut r);
+    r.out.push_str(if r.fails == 0 { "PASS\n" } else { "FAILED\n" });
+    r
+}
+
+#[unconfined]
+#[partial]
+fn main() -> ExitCode {
+    let r = report();
+    let _ = io::stdout().write_all(r.out.as_bytes());
+    if r.fails == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
