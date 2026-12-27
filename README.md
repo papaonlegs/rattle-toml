@@ -161,7 +161,7 @@ bazel_dep(name = "rattle_toml", version = "0.1.1")
 with `.bazelrc`:
 
 ```
-common --registry=https://raw.githubusercontent.com/papaonlegs/rattle-registry/main
+common --registry=https://rattle.onle.gs
 common --registry=https://bcr.bazel.build
 ```
 
